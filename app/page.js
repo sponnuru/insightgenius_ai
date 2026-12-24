@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import GoalTree, { buildTree } from '../components/GoalTree';
 import { AddGoalPanel, AgentPanel, ConfirmDialog, EditPanel, MyDataCard, PlanCard, ResourcesPanel, todayKey } from '../components/Panels';
+import PendantPanel from '../components/PendantPanel';
 import Galaxy from '../components/Galaxy';
 import Confetti from '../components/Confetti';
 
@@ -101,6 +102,7 @@ function GoalApp({ session }) {
   const [run, setRun] = useState(null); // { goalId, running, log, error }
   const [confirm, setConfirm] = useState(null);
   const [sources, setSources] = useState([]);
+  const [pendantOpen, setPendantOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
   const [dataBusy, setDataBusy] = useState({ dir: false, impact: false });
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -517,12 +519,25 @@ function GoalApp({ session }) {
           <button className="btn sm teal" onClick={() => setPlanOpen(true)}>Plan my day</button>
           <button className="btn sm" onClick={() => updateSettings({ view: isGalaxy ? 'tree' : 'galaxy' })}>{isGalaxy ? 'Tree view' : '3D view'}</button>
           <button className="btn sm" onClick={() => setDataOpen((o) => !o)}>My data</button>
+          <button className="btn sm" aria-expanded={pendantOpen} disabled={!loaded}
+            onClick={() => setPendantOpen((open) => !open)}>AI Pendant</button>
         </div>
 
         {error && (
           <div className="note err" role="alert" style={{ marginBottom: 14 }}>
             {error} <button className="btn ghost sm" onClick={() => setError('')}>Dismiss</button>
           </div>
+        )}
+
+        {pendantOpen && loaded && (
+          <PendantPanel selected={selected} onClose={() => setPendantOpen(false)} onReveal={reveal} flush={flush}
+            syncGoals={(rows) => {
+              if (saveState !== 'saved' || pending.current.goals.size) return;
+              const current = new Set(goalsRef.current.map((g) => g.id));
+              mergeGoals(rows.map((g) => current.has(g.id) ? g : {
+                ...g, category: g.parent_id ? 'short' : 'long', resources: null, result: null,
+              }));
+            }} />
         )}
 
         {planOpen && (
@@ -568,6 +583,7 @@ function GoalApp({ session }) {
             <AddGoalPanel onAdd={addGoal} />
           )}
         </div>
+
       </div>
 
       <Confetti ref={confettiRef} />

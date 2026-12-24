@@ -218,3 +218,13 @@ input[type=checkbox] { accent-color: var(--teal); width: 17px; height: 17px; mar
 .datasays.down { border-color: var(--red); }
 .trend-word.up { color: var(--teal); font-weight: 700; }
 .trend-word.down { color: var(--red); font-weight: 700; }
+
+.pendant-panel { margin-bottom: 18px; overflow-wrap: anywhere; }
+.pendant-panel .row { gap: 8px; flex-wrap: wrap; }
+.pendant-panel .btn { max-width: 100%; white-space: normal; }
+.pendant-panel details { margin: 14px 0; padding: 12px; background: var(--card-in); border-radius: 12px; }
+.pendant-panel summary { cursor: pointer; }
+.pendant-panel input { max-width: 100%; margin: 12px 0; }
+.pendant-inbox { max-height: 340px; overflow-y: auto; }
+.pendant-inbox article { border-top: 1px solid var(--line); padding: 14px 0; }
+.pendant-inbox p { margin: 5px 0 10px; }
