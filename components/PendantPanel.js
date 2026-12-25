@@ -82,11 +82,11 @@ export default function PendantPanel({ selected, onClose, onReveal, syncGoals, f
             }}>Copy and hide</button>
           </>}
         </details>
-        <PhotoGallery />
+        <PhotoGallery flush={flush} onReveal={onReveal} refresh={refresh} />
         <div className="pendant-inbox">
           {!state.events.length && <p className="muted">Tap the CoreS3 and say “What’s next?” to start.</p>}
           {state.events.map((e) => <article key={e.id}>
-            <div className="small muted">{e.source === 'cores3' ? 'CoreS3' : 'Text'} · {e.goal_title || 'General'} · {e.status}</div>
+            <div className="small muted">{e.source === 'photo' ? 'Photo insight' : e.source === 'cores3' ? 'CoreS3' : 'Text'} · {e.goal_title || 'General'} · {e.status}</div>
             <strong>{e.transcript}</strong><p>{e.reply}</p>
             {e.status === 'pending' && e.change && <>
               <p><b>{e.change.kind === 'progress' ? 'Progress ' + e.change.before + '% → ' + e.change.value + '%' : 'Add ' + e.change.kind + ' · ' + e.change.value}</b></p>
@@ -104,7 +104,47 @@ export default function PendantPanel({ selected, onClose, onReveal, syncGoals, f
   );
 }
 
-function PhotoGallery() {
+function PhotoGallery({flush,onReveal,refresh}) {
+  const [result,setResult] = useState(null);
+  const [analyzing,setAnalyzing] = useState(null);
+  async function analyze(id) {
+    if (busy) return;
+    setBusy(true);
+    setAnalyzing(id);
+    setError('');
+    setResult(null);
+    try {
+      await flush();
+      const {data:{session}} = await supabase.auth.getSession();
+      if (!session) throw new Error('Please sign in again.');
+      const response = await fetch('/api/photos/analyze',{
+        method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},
+        body:JSON.stringify({id})
+      });
+      const data=await response.json();
+      if (!response.ok) throw new Error(data.error || 'Comparison unavailable.');
+      setResult({...data,id,eventId:crypto.randomUUID()});
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); setAnalyzing(null); }
+  }
+  async function propose() {
+    if (busy || !result?.step || result.sent) return;
+    const goal=result.matches[0];
+    setBusy(true);
+    setError('');
+    try {
+      const {error}=await supabase.rpc('pendant_bridge',{op:'event',payload:{
+        id:result.eventId,source:'photo',goal_id:goal.id,goal_title:goal.title,
+        created_at:new Date().toISOString(),status:'pending',transcript:'Photo insight · '+result.observation,
+        reply:[result.uncertainty,result.reason,result.success].filter(Boolean).join(' '),
+        change:{kind:'step',value:result.step}
+      }});
+      if (error) throw error;
+      setResult({...result,sent:true});
+      await refresh();
+    } catch { setError('Check the review list below before retrying. Your goal may have changed.'); }
+    finally { setBusy(false); }
+  }
   const [page,setPage] = useState(0);
   const [photos,setPhotos] = useState(null);
   const [busy,setBusy] = useState(false);
@@ -122,6 +162,7 @@ function PhotoGallery() {
       const {data,error} = await supabase.from('pendant_photos').select('id,created_at,jpeg')
         .order('created_at',{ascending:false}).order('id').range(n*6,n*6+6);
       if (error) throw error;
+      setResult(null);
       setPage(n);
       setPhotos(data);
     } catch { setError('Could not refresh photos. Check your connection and try again.'); }
@@ -131,16 +172,37 @@ function PhotoGallery() {
     <div className="row">
       <h3>Private photos</h3><span className="spacer" />
       <button className="btn sm" disabled={busy} onClick={()=>load(0)}>{busy?'Loading…':photos?'Refresh photos':'View photos'}</button>
-      {photos && <button className="btn sm ghost" disabled={busy} onClick={()=>setPhotos(null)}>Hide</button>}
+      {photos && <button className="btn sm ghost" disabled={busy} onClick={()=>{setPhotos(null);setResult(null);setError('');}}>Hide</button>}
     </div>
     <p className="small muted">Tap Photo on your linked CoreS3 to save a picture here. Keep up to 100 photos.</p>
     {error && <p role="alert">{error}</p>}
+    {photos?.length>0 && <p className="small">Analyze sends only the chosen picture plus your goal tree, notes, progress, resource names, prior goal summaries, focus and day plan to Anthropic. Each comparison uses one AI request. You decide what to save.</p>}
     {photos?.length===0 && <p>No photos here yet.</p>}
     {photos?.slice(0,6).map(p=><figure key={p.id} style={{margin:'12px 0'}}>
       <img width="320" height="240" style={{maxWidth:'100%',height:'auto',borderRadius:12}} src={'data:image/jpeg;base64,'+p.jpeg} alt="CoreS3 capture" />
       <figcaption className="row small">{new Date(p.created_at).toLocaleString()}
+        <button className="btn sm teal" disabled={busy} onClick={()=>analyze(p.id)}>{analyzing===p.id?'Comparing goals…':'Analyze with Claude'}</button>
         <button className="btn sm ghost" disabled={busy} onClick={()=>load(photos.length===1?Math.max(0,page-1):page,p.id)}>Delete photo</button>
       </figcaption>
+      {result?.id===p.id && <article aria-live="polite" style={{padding:'12px 0',overflowWrap:'anywhere'}}>
+        <div className="small muted">Compared {result.count} goals</div>
+        <p><strong>What’s visible</strong> · {result.observation}</p>
+        {result.uncertainty && <p className="small muted">{result.uncertainty}</p>}
+        <h3>{result.matches.length?'Best match':'No clear match'}</h3>
+        {result.matches.map((g,i)=><div key={g.id}>
+          <button className="btn sm" onClick={()=>onReveal(g.id)}>{i+1}. {g.title} · {g.progress}%</button>
+          <p>{g.evidence}</p>
+        </div>)}
+        <p>{result.reason}</p>
+        {result.step && <>
+          <h3>Next step for {result.matches[0].title}</h3>
+          <p>{result.step}</p><p className="small"><strong>Done when</strong> · {result.success}</p>
+          {result.sent ? <p>Sent for review. Choose Apply or Dismiss below.</p> :
+            <><button className="btn sm teal" disabled={busy} onClick={propose}>Save for review</button>
+            <p className="small muted">Saves the insight as text in your pendant history. Applying it adds a step and moves focus to it.</p></>}
+        </>}
+        <button className="btn sm ghost" disabled={busy} onClick={()=>setResult(null)}>Close insight</button>
+      </article>}
     </figure>)}
     {photos && page>0 && <button className="btn sm" disabled={busy} onClick={()=>load(page-1)}>Newer</button>}
     {photos?.length>6 && <button className="btn sm" disabled={busy} onClick={()=>load(page+1)}>Older</button>}
