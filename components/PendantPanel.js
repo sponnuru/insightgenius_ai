@@ -68,7 +68,7 @@ export default function PendantPanel({ selected, onClose, onReveal, syncGoals, f
         {!selected && <p className="muted small">Select a node in the tree to set your voice focus.</p>}
         <details open={!state.linked || !!secret}>
           <summary>{state.linked ? 'Device linked · Manage access' : 'Link your iPhone'}</summary>
-          <p className="small">A linked iPhone can read goals, notes, today’s plan and pendant conversations. It can add goals and apply reviews. Voice transcripts and replies are saved in this account.</p>
+          <p className="small">A linked iPhone can read goals, notes, today’s plan and pendant conversations. It can add goals and apply reviews. It can upload photos. Voice transcripts and replies are saved in this account.</p>
           <div className="row">
             <button className="btn sm" disabled={busy} onClick={() => confirmLink(true)}>{state.linked ? 'Replace link' : 'Create private link'}</button>
             {state.linked && <button className="btn sm" disabled={busy} onClick={() => confirmLink(false)}>Revoke</button>}
@@ -82,6 +82,7 @@ export default function PendantPanel({ selected, onClose, onReveal, syncGoals, f
             }}>Copy and hide</button>
           </>}
         </details>
+        <PhotoGallery />
         <div className="pendant-inbox">
           {!state.events.length && <p className="muted">Tap the CoreS3 and say “What’s next?” to start.</p>}
           {state.events.map((e) => <article key={e.id}>
@@ -101,4 +102,47 @@ export default function PendantPanel({ selected, onClose, onReveal, syncGoals, f
       </>}
     </section>
   );
+}
+
+function PhotoGallery() {
+  const [page,setPage] = useState(0);
+  const [photos,setPhotos] = useState(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  async function load(n, remove) {
+    if (busy || (remove && !window.confirm('Permanently delete this photo?'))) return;
+    setBusy(true);
+    setError('');
+    try {
+      if (remove) {
+        const result = await supabase.from('pendant_photos').delete().eq('id',remove);
+        if (result.error) throw result.error;
+        setPhotos(null);
+      }
+      const {data,error} = await supabase.from('pendant_photos').select('id,created_at,jpeg')
+        .order('created_at',{ascending:false}).order('id').range(n*6,n*6+6);
+      if (error) throw error;
+      setPage(n);
+      setPhotos(data);
+    } catch { setError('Could not refresh photos. Check your connection and try again.'); }
+    finally { setBusy(false); }
+  }
+  return <section aria-label="Private photos">
+    <div className="row">
+      <h3>Private photos</h3><span className="spacer" />
+      <button className="btn sm" disabled={busy} onClick={()=>load(0)}>{busy?'Loading…':photos?'Refresh photos':'View photos'}</button>
+      {photos && <button className="btn sm ghost" disabled={busy} onClick={()=>setPhotos(null)}>Hide</button>}
+    </div>
+    <p className="small muted">Tap Photo on your linked CoreS3 to save a picture here. Keep up to 100 photos.</p>
+    {error && <p role="alert">{error}</p>}
+    {photos?.length===0 && <p>No photos here yet.</p>}
+    {photos?.slice(0,6).map(p=><figure key={p.id} style={{margin:'12px 0'}}>
+      <img width="320" height="240" style={{maxWidth:'100%',height:'auto',borderRadius:12}} src={'data:image/jpeg;base64,'+p.jpeg} alt="CoreS3 capture" />
+      <figcaption className="row small">{new Date(p.created_at).toLocaleString()}
+        <button className="btn sm ghost" disabled={busy} onClick={()=>load(photos.length===1?Math.max(0,page-1):page,p.id)}>Delete photo</button>
+      </figcaption>
+    </figure>)}
+    {photos && page>0 && <button className="btn sm" disabled={busy} onClick={()=>load(page-1)}>Newer</button>}
+    {photos?.length>6 && <button className="btn sm" disabled={busy} onClick={()=>load(page+1)}>Older</button>}
+  </section>;
 }
