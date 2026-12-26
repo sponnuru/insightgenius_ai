@@ -1,5 +1,7 @@
-import {authenticate,checkLimit,claude,MODEL,reply} from '../../../../lib/server/ai';
+import {authenticate,checkLimit,claude,reply} from '../../../../lib/server/ai';
 import {photoPrompt,readInsight} from '../../../../lib/server/photoInsight.mjs';
+
+import {photoFailure,verifyVision,visionModel} from '../../../../lib/server/photoAccess.mjs';
 
 export const runtime='nodejs';
 export const maxDuration=60;
@@ -28,15 +30,22 @@ export async function POST(req) {
   if (!prompt) return reply({error:'The goal context is too long. Shorten long notes or results before retrying.'},413);
   const limit=await checkLimit(db);
   if (limit.error) return limit.error;
+  if (!process.env.ANTHROPIC_API_KEY?.trim()) return reply({error:'The site owner needs to configure Claude in Vercel.'},503);
+  try {
+    await verifyVision(claude(),req.signal);
+  } catch (err) {
+    console.warn('Photo access check failed',Number(err?.status) || 'unavailable');
+    return reply({error:photoFailure(err)+' No AI request was deducted.'},503);
+  }
   const claim=await db.rpc('pendant_bridge',{op:'claim_ai'});
   if (claim.error) return reply({error:'Could not verify usage.'},503);
   if (!claim.data?.ok) return reply({error:'AI request limit reached. Try later.'},429);
   try {
-    const message=await claude().messages.create({model:process.env.PENDANT_VISION_MODEL || MODEL,...prompt},
+    const message=await claude().messages.create({model:visionModel,...prompt},
       {signal:req.signal,timeout:48000,maxRetries:0});
     return Response.json(readInsight(message,state.goals),{headers:{'Cache-Control':'private, no-store'}});
   } catch (err) {
     console.warn('Photo analysis failed',err?.status || 'invalid or incomplete response');
-    return reply({error:'Claude could not complete the comparison. Check the photo or try again later.'},502);
+    return reply({error:photoFailure(err)},502);
   }
 }

@@ -107,10 +107,16 @@ export default function PendantPanel({ selected, onClose, onReveal, syncGoals, f
 function PhotoGallery({flush,onReveal,refresh}) {
   const [result,setResult] = useState(null);
   const [analyzing,setAnalyzing] = useState(null);
+  const [errorPhoto,setErrorPhoto] = useState(null);
+  const notice = useRef(null);
+  useEffect(()=>{
+    notice.current?.scrollIntoView({block:'nearest',behavior:'smooth'});
+  },[analyzing,result,errorPhoto]);
   async function analyze(id) {
     if (busy) return;
     setBusy(true);
     setAnalyzing(id);
+    setErrorPhoto(null);
     setError('');
     setResult(null);
     try {
@@ -121,10 +127,10 @@ function PhotoGallery({flush,onReveal,refresh}) {
         method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},
         body:JSON.stringify({id})
       });
-      const data=await response.json();
+      const data=await response.json().catch(()=>{throw new Error("The server did not respond normally. Your photo is still saved.");});
       if (!response.ok) throw new Error(data.error || 'Comparison unavailable.');
       setResult({...data,id,eventId:crypto.randomUUID()});
-    } catch (e) { setError(e.message); }
+    } catch (e) { setErrorPhoto(id); setError(e.message || "Analysis failed. Check your connection."); }
     finally { setBusy(false); setAnalyzing(null); }
   }
   async function propose() {
@@ -154,6 +160,7 @@ function PhotoGallery({flush,onReveal,refresh}) {
     setBusy(true);
     setError('');
     try {
+      setErrorPhoto(null);
       if (remove) {
         const result = await supabase.from('pendant_photos').delete().eq('id',remove);
         if (result.error) throw result.error;
@@ -175,7 +182,7 @@ function PhotoGallery({flush,onReveal,refresh}) {
       {photos && <button className="btn sm ghost" disabled={busy} onClick={()=>{setPhotos(null);setResult(null);setError('');}}>Hide</button>}
     </div>
     <p className="small muted">Tap Photo on your linked CoreS3 to save a picture here. Keep up to 100 photos.</p>
-    {error && <p role="alert">{error}</p>}
+    {error && !errorPhoto && <p role="alert">{error}</p>}
     {photos?.length>0 && <p className="small">Analyze sends only the chosen picture plus your goal tree, notes, progress, resource names, prior goal summaries, focus and day plan to Anthropic. Each comparison uses one AI request. You decide what to save.</p>}
     {photos?.length===0 && <p>No photos here yet.</p>}
     {photos?.slice(0,6).map(p=><figure key={p.id} style={{margin:'12px 0'}}>
@@ -184,7 +191,9 @@ function PhotoGallery({flush,onReveal,refresh}) {
         <button className="btn sm teal" disabled={busy} onClick={()=>analyze(p.id)}>{analyzing===p.id?'Comparing goals…':'Analyze with Claude'}</button>
         <button className="btn sm ghost" disabled={busy} onClick={()=>load(photos.length===1?Math.max(0,page-1):page,p.id)}>Delete photo</button>
       </figcaption>
-      {result?.id===p.id && <article aria-live="polite" style={{padding:'12px 0',overflowWrap:'anywhere'}}>
+      {analyzing===p.id && <p ref={notice} className="note" role="status">Checking Claude access and comparing this photo with your goals…</p>}
+      {errorPhoto===p.id && error && <p ref={notice} role="alert" className="note err">{error}</p>}
+      {result?.id===p.id && <article ref={notice} aria-live="polite" style={{padding:'12px 0',overflowWrap:'anywhere'}}>
         <div className="small muted">Compared {result.count} goals</div>
         <p><strong>What’s visible</strong> · {result.observation}</p>
         {result.uncertainty && <p className="small muted">{result.uncertainty}</p>}
