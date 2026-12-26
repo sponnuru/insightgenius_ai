@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import {verifyVision,photoFailure,visionModel} from '../lib/server/photoAccess.mjs';
+import {invalidateVision,verifyVision,photoFailure,visionModel} from '../lib/server/photoAccess.mjs';
 const calls=[];
 const client={models:{retrieve:async(...args)=>calls.push(args)}};
 await verifyVision(client);
 assert.equal(calls.length,1);
 assert.equal(calls[0][0],visionModel);
 assert.equal(calls[0][2].maxRetries,0);
+await verifyVision(client);
+assert.equal(calls.length,1);
+invalidateVision(client);
 client.models.retrieve=async()=>{throw {status:401,message:'secret'}};
 await assert.rejects(verifyVision(client),e=>e.status===401);
 assert.match(photoFailure({status:401}),/API key/);
