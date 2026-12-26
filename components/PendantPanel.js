@@ -82,7 +82,7 @@ export default function PendantPanel({ selected, onClose, onReveal, syncGoals, f
             }}>Copy and hide</button>
           </>}
         </details>
-        <PhotoGallery flush={flush} onReveal={onReveal} refresh={refresh} />
+        <PhotoGallery linked={state.linked} flush={flush} onReveal={onReveal} refresh={refresh} />
         <div className="pendant-inbox">
           {!state.events.length && <p className="muted">Tap the CoreS3 and say “What’s next?” to start.</p>}
           {state.events.map((e) => <article key={e.id}>
@@ -104,7 +104,7 @@ export default function PendantPanel({ selected, onClose, onReveal, syncGoals, f
   );
 }
 
-function PhotoGallery({flush,onReveal,refresh}) {
+function PhotoGallery({linked,flush,onReveal,refresh}) {
   const [result,setResult] = useState(null);
   const [analyzing,setAnalyzing] = useState(null);
   const [errorPhoto,setErrorPhoto] = useState(null);
@@ -112,6 +112,16 @@ function PhotoGallery({flush,onReveal,refresh}) {
   useEffect(()=>{
     notice.current?.scrollIntoView({block:'nearest',behavior:'smooth'});
   },[analyzing,result,errorPhoto]);
+  const [testStatus,setTestStatus]=useState('');
+  async function testSpeaker() {
+    setBusy(true);
+    setTestStatus('Sending test…');
+    try {
+      const {data}=await supabase.rpc('pendant_alert',{op:'test'});
+      setTestStatus(data?.queued?'Test queued. Keep AI Pendant open and connected to CoreS3.':'Check your device link and try again.');
+    } catch { setTestStatus('Could not send the test.'); }
+    finally { setBusy(false); }
+  }
   async function analyze(id) {
     if (busy) return;
     setBusy(true);
@@ -183,6 +193,11 @@ function PhotoGallery({flush,onReveal,refresh}) {
     </div>
     <p className="small muted">Tap Photo on your linked CoreS3 to save a picture here. Keep up to 100 photos.</p>
     {error && !errorPhoto && <p role="alert">{error}</p>}
+    {linked && <>
+      <p className="small">The linked CoreS3 can speak photo suggestions aloud. Keep AI Pendant open on iPhone. You can mute spoken alerts in Setup.</p>
+      <button className="btn sm" disabled={busy} onClick={testSpeaker}>Test pendant speaker</button>
+      <p className="small" role="status">{testStatus}</p>
+    </>}
     {photos?.length>0 && <p className="small">Analyze sends only the chosen picture plus your goal tree, notes, progress, resource names, prior goal summaries, focus and day plan to Anthropic. Each comparison uses one AI request. You decide what to save.</p>}
     {photos?.length===0 && <p>No photos here yet.</p>}
     {photos?.slice(0,6).map(p=><figure key={p.id} style={{margin:'12px 0'}}>
@@ -194,6 +209,7 @@ function PhotoGallery({flush,onReveal,refresh}) {
       {analyzing===p.id && <p ref={notice} className="note" role="status">Checking Claude access and comparing this photo with your goals…</p>}
       {errorPhoto===p.id && error && <p ref={notice} role="alert" className="note err">{error}</p>}
       {result?.id===p.id && <article ref={notice} aria-live="polite" style={{padding:'12px 0',overflowWrap:'anywhere'}}>
+        <p className="small">{result.queued?'Voice alert queued for your pendant. Open AI Pendant within 30 minutes.':'Voice alert unavailable. Check your device link.'}</p>
         <div className="small muted">Compared {result.count} goals</div>
         <p><strong>What’s visible</strong> · {result.observation}</p>
         {result.uncertainty && <p className="small muted">{result.uncertainty}</p>}

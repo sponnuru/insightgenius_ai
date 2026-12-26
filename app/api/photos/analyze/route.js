@@ -43,7 +43,16 @@ export async function POST(req) {
   try {
     const message=await claude().messages.create({model:visionModel,...prompt},
       {signal:req.signal,timeout:48000,maxRetries:0});
-    return Response.json(readInsight(message,state.goals),{headers:{'Cache-Control':'private, no-store'}});
+    const insight=readInsight(message,state.goals);
+    let queued=false;
+    if (state.linked) {
+      try {
+        const alert=await db.rpc('pendant_alert',{op:'enqueue',item:body.id,
+          body:insight.step ? 'Suggested next step. '+insight.step : 'Photo analyzed. No clear goal match. Check the website for details.'});
+        queued=alert.data?.queued===true;
+      } catch { /* Keep the result available even if the notification service is down. */ }
+    }
+    return Response.json({...insight,queued},{headers:{'Cache-Control':'private, no-store'}});
   } catch (err) {
     console.warn('Photo analysis failed',err?.status || 'invalid or incomplete response');
     return reply({error:photoFailure(err)},502);

@@ -8,7 +8,9 @@ export async function POST(req) {
   const rpc = async (link_key,op,payload) => {
     const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
       {auth:{persistSession:false,autoRefreshToken:false}});
-    const {data,error} = await db.rpc('pendant_bridge',{link_key,op,payload});
+    const {data,error} = await (op==='nextAlert' || op==='ackAlert'
+      ? db.rpc('pendant_alert',{link_key,op:op==='nextAlert'?'next':'ack',item:payload.id??null})
+      : db.rpc('pendant_bridge',{link_key,op,payload}));
     if (error) throw error;
     return data;
   };
