@@ -9,6 +9,7 @@ export default function PendantPanel({ selected, onClose, onReveal, syncGoals, f
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  const snapshot = useRef(null);
 
   async function rpc(op, payload = {}) {
     const { data, error } = await supabase.rpc('pendant_bridge', { op, payload });
@@ -27,8 +28,12 @@ export default function PendantPanel({ selected, onClose, onReveal, syncGoals, f
         if (op === 'issue' || op === 'revoke') setSecret(result.key || '');
       }
       const fresh = await rpc('state');
-      setState(fresh);
-      syncGoals(fresh.goals);
+      const signature=JSON.stringify(fresh);
+      if (!silent || snapshot.current!==signature) {
+        snapshot.current=signature;
+        setState(fresh);
+        syncGoals(fresh.goals);
+      }
       if (!silent) setError('');
     } catch (e) { setError(e.message); }
     finally { inFlight.current = false; setBusy(false); }
@@ -38,8 +43,10 @@ export default function PendantPanel({ selected, onClose, onReveal, syncGoals, f
   latest.current = refresh;
   useEffect(() => {
     latest.current();
-    const timer = setInterval(() => { if (!document.hidden) latest.current('state', {}, true); }, 12000);
-    return () => clearInterval(timer);
+    const sync = () => { if (!document.hidden) latest.current('state', {}, true); };
+    const timer=setInterval(sync,12000);
+    document.addEventListener('visibilitychange',sync);
+    return () => {clearInterval(timer);document.removeEventListener('visibilitychange',sync);};
   }, []);
 
   const focus = state?.goals.find((g) => g.id === state.focus_id);
@@ -130,8 +137,8 @@ function PhotoGallery({linked,flush,onReveal,refresh}) {
     setError('');
     setResult(null);
     try {
-      await flush();
-      const {data:{session}} = await supabase.auth.getSession();
+      const start=performance.now();
+      const [,{data:{session}}]=await Promise.all([flush(),supabase.auth.getSession()]);
       if (!session) throw new Error('Please sign in again.');
       const response = await fetch('/api/photos/analyze',{
         method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},
@@ -139,7 +146,7 @@ function PhotoGallery({linked,flush,onReveal,refresh}) {
       });
       const data=await response.json().catch(()=>{throw new Error("The server did not respond normally. Your photo is still saved.");});
       if (!response.ok) throw new Error(data.error || 'Comparison unavailable.');
-      setResult({...data,id,eventId:crypto.randomUUID()});
+      setResult({...data,id,eventId:crypto.randomUUID(),elapsed:((performance.now()-start)/1000).toFixed(1)});
     } catch (e) { setErrorPhoto(id); setError(e.message || "Analysis failed. Check your connection."); }
     finally { setBusy(false); setAnalyzing(null); }
   }
@@ -161,6 +168,7 @@ function PhotoGallery({linked,flush,onReveal,refresh}) {
     } catch { setError('Check the review list below before retrying. Your goal may have changed.'); }
     finally { setBusy(false); }
   }
+  const [hasOlder,setHasOlder]=useState(false);
   const [page,setPage] = useState(0);
   const [photos,setPhotos] = useState(null);
   const [busy,setBusy] = useState(false);
@@ -176,12 +184,13 @@ function PhotoGallery({linked,flush,onReveal,refresh}) {
         if (result.error) throw result.error;
         setPhotos(null);
       }
-      const {data,error} = await supabase.from('pendant_photos').select('id,created_at,jpeg')
-        .order('created_at',{ascending:false}).order('id').range(n*6,n*6+6);
+      const {data,error,count} = await supabase.from('pendant_photos').select('id,created_at,jpeg',{count:'exact'})
+        .order('created_at',{ascending:false}).order('id').range(n*6,n*6+5);
       if (error) throw error;
       setResult(null);
       setPage(n);
       setPhotos(data);
+      setHasOlder((n+1)*6<count);
     } catch { setError('Could not refresh photos. Check your connection and try again.'); }
     finally { setBusy(false); }
   }
@@ -210,7 +219,7 @@ function PhotoGallery({linked,flush,onReveal,refresh}) {
       {errorPhoto===p.id && error && <p ref={notice} role="alert" className="note err">{error}</p>}
       {result?.id===p.id && <article ref={notice} aria-live="polite" style={{padding:'12px 0',overflowWrap:'anywhere'}}>
         <p className="small">{result.queued?'Voice alert queued for your pendant. Open AI Pendant within 30 minutes.':'Voice alert unavailable. Check your device link.'}</p>
-        <div className="small muted">Compared {result.count} goals</div>
+        <div className="small muted">Compared {result.count} goals in {result.elapsed} seconds</div>
         <p><strong>What’s visible</strong> · {result.observation}</p>
         {result.uncertainty && <p className="small muted">{result.uncertainty}</p>}
         <h3>{result.matches.length?'Best match':'No clear match'}</h3>
@@ -230,6 +239,6 @@ function PhotoGallery({linked,flush,onReveal,refresh}) {
       </article>}
     </figure>)}
     {photos && page>0 && <button className="btn sm" disabled={busy} onClick={()=>load(page-1)}>Newer</button>}
-    {photos?.length>6 && <button className="btn sm" disabled={busy} onClick={()=>load(page+1)}>Older</button>}
+    {photos && hasOlder && <button className="btn sm" disabled={busy} onClick={()=>load(page+1)}>Older</button>}
   </section>;
 }

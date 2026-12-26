@@ -4,7 +4,14 @@ const goals=Array.from({length:225},(_,i)=>({id:'g'+i,title:'Goal '+i,parent_id:
 const state={goals,focus_id:'g1',events:[{reply:'private conversation'}],plan:{focus:'Walk'}};
 const photo={jpeg:'test-image',created_at:'2026-12-25'};
 const prompt=photoPrompt(photo,state,[{id:'g224',resources:[{name:'Guide',url:'private-url'}],result:{summary:'Done'}}]);
-const [image,text]=prompt.messages[0].content;
+const [text,time,image]=prompt.messages[0].content;
+assert.equal(JSON.parse(time.text).uploaded,photo.created_at);
+assert.equal(image.cache_control,undefined);
+assert.equal(time.cache_control,undefined);
+const repeated=photoPrompt({...photo,created_at:'later',jpeg:'other'},state,[{id:'g224',resources:[{name:'Guide',url:'private-url'}],result:{summary:'Done'}}]);
+assert.deepEqual(repeated.messages[0].content[0],text);
+assert.equal(text.cache_control.type,'ephemeral');
+assert.equal(photoPrompt(photo,{goals:goals.slice(0,1)},[]).messages[0].content[0].cache_control,undefined);
 assert.equal(image.source.data,photo.jpeg);
 const context=JSON.parse(text.text);
 assert.equal(context.goals.length,225);
