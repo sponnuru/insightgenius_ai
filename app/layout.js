@@ -1,24 +1,17 @@
 import './globals.css';
 
 export const metadata = {
-  title: 'InsightGenius AI — Goal Tree',
-  description: 'Map your goals as a tree, let AI break them into steps, and plan your day.',
+  title: 'InsightGenius · Today',
+  description: 'Take your next step with your goals, photos and AI Pendant in one place.',
 };
 
 export const viewport = { width: 'device-width', initialScale: 1 };
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" data-theme="dark" suppressHydrationWarning>
+    <html lang="en" data-theme="light" suppressHydrationWarning>
       <head>
-        {/* Apply the saved Day / Night choice before the page paints */}
-        <script dangerouslySetInnerHTML={{ __html: "try{var t=JSON.parse(localStorage.getItem('ig-theme'));if(t==='light')document.documentElement.dataset.theme='light'}catch(e){}" }} />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Manrope:wght@400;500;600;700&display=swap"
-        />
+        <script dangerouslySetInnerHTML={{ __html: "try{if(JSON.parse(localStorage.getItem('ig-theme'))==='dark')document.documentElement.dataset.theme='dark'}catch(e){}" }} />
       </head>
       <body>{children}</body>
     </html>

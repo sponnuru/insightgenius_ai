@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import {respond,parseInput} from '../lib/server/companion.mjs';
+import {candidates} from '../lib/guidance.mjs';
+
+const date='2026-12-26', guide={kind:'guide',date}, text=t=>({kind:'tell',text:t,date});
+const goal=(id,title,parent_id=null,progress=0)=>({id,title,parent_id,progress,notes:''});
+const swim=goal('a','Swim'),walk=goal('b','Walk'),shoes=goal('c','Find walking shoes','b');
+const state={goals:[],events:[]};
+const log=[];
+let quota=true,access=true,output,request;
+const rpc=async(op,payload)=>{
+  log.push(op);
+  if(op==='state')return state;
+  if(op==='claim_ai') return {ok:quota};
+  assert.equal(op,'event');state.events.unshift(payload);
+};
+const verify=async()=>{if(!access)throw Error('Unavailable')};
+const generate=async params=>{
+  assert.ok(output,'Unexpected paid request');
+  request=params;
+  return {stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify(output)}]};
+};
+const run=(body,linked=true)=>respond(parseInput(body,linked),{rpc,generate,verify});
+const fails=(status)=>e=>e.clientStatus===status;
+const jpeg=Buffer.concat([Buffer.from('ffd8ff','hex'),Buffer.alloc(150),Buffer.from('ffd9','hex')]).toString('base64');
+for(const bad of [null,{},text(' '),text('x'.repeat(501)),{...guide,member:'a'},{...guide,jpeg},{kind:'photo',jpeg:'abc'}]){
+  assert.throws(()=>parseInput(bad,true),fails(400));
+}
+assert.throws(()=>parseInput({kind:'photo',jpeg},false),fails(400));
+assert.equal(parseInput({...text('Hello'),source:'cores3'},false).source,'text');
+assert.match((await run(guide)).reply,/achieve/);
+await assert.rejects(run({kind:'photo',jpeg}),fails(422));
+const first=await run(text('I want to walk every morning.'),false);
+assert.equal(first.status,'pending');
+assert.deepEqual(first.change,{kind:'goal',value:'Walk every morning'});
+assert.equal((await run(text(first.transcript))).id,first.id);
+assert.equal(state.goals.length,0);
+state.goals=[swim,walk,shoes,goal('d','Pack a bag','b',100)];
+state.focus_id='d';
+assert.equal((await run(guide)).goal_id,'c');
+state.plan={date,items:[{goalId:'a',title:'Go swimming'},{goalId:'b',title:'Walk in the park',minutes:10}]};
+assert.match((await run(guide)).reply,/park for 10 minutes/);
+state.plan.date='2025-12-25';
+assert.equal((await run(guide)).goal_id,'c');
+state.plan={date,items:[{goalId:'c',title:'Find walking shoes',done:true}]};
+assert.equal(candidates(state,guide).leaves.length,0);
+assert.match((await run(guide)).reply,/finished/);
+assert.ok(!log.includes('claim_ai'));
+state.focus_id='a';
+access=false;
+await assert.rejects(run(guide),fails(503));
+assert.ok(!log.includes('claim_ai'));
+access=true; quota=false;
+await assert.rejects(run(guide),fails(429));
+quota=true;
+const before=state.events.length;
+for(const bad of [{kind:'step',target:2},{kind:'goal',target:0},{kind:'progress',target:1},{kind:'note',target:1}]){
+  output={reply:'Test',value:'Something',...bad};
+  await assert.rejects(run(guide),fails(502));
+}
+assert.equal(state.events.length,before);
+output={kind:'step',target:1,value:'Pack goggles',reply:'Pack goggles now.'};
+const suggestion=await run(guide);
+assert.equal(suggestion.status,'pending');
+assert.equal(suggestion.goal_id,'a');
+assert.equal(state.goals.length,4);
+assert.equal(JSON.parse(request.messages[0].content).goals.length,1);
+output={kind:'answer',target:1,value:'',reply:'How much time do you have?'};
+await run(text('Help me decide.'));
+output.reply='Start small.';
+await run(text('Only five minutes.'));
+assert.equal(JSON.parse(request.messages[0].content).previous.question,'How much time do you have?');
+output={observation:'A pair of goggles',uncertainty:'',reason:'These are for the pool.',step:'Pack goggles',success:'Packed',matches:[{goal:1,evidence:'Goggles'}]};
+const photo=await run({kind:'photo',jpeg});
+assert.equal(photo.source,'photo');
+assert.notEqual(photo.id,suggestion.id);
+assert.match(photo.reply,/pool/);
+assert.equal(photo.status,'pending');
+assert.equal(JSON.stringify(state.events).includes(jpeg),false);
+output.matches=[];
+const unrelated=await run({kind:'photo',jpeg});
+assert.equal(unrelated.change,null);
+assert.equal(unrelated.status,'answered');
+assert.match(unrelated.reply,/No clear goal/);
+console.log('PASS companion validation, focus, plans, approvals, quotas, follow-ups and private photos');

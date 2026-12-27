@@ -4,12 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import GoalTree, { buildTree } from '../components/GoalTree';
 import { AddGoalPanel, AgentPanel, ConfirmDialog, EditPanel, MyDataCard, PlanCard, ResourcesPanel, todayKey } from '../components/Panels';
-import PendantPanel from '../components/PendantPanel';
+import PendantPanel, { useCompanion } from '../components/PendantPanel';
+import { Brand, Landscape, Icon, Navigation, Today, useDestination } from '../components/Workspace';
 import Galaxy from '../components/Galaxy';
 import Confetti from '../components/Confetti';
 
 const GOAL_COLUMNS = 'id,parent_id,title,category,progress,notes,resources,result,created_at';
-const DEFAULT_SETTINGS = { theme: 'dark', collapsed: [], steps: 5, plan: null, planHours: 3, seeded: false, view: 'tree', signals: null, dirSig: null };
+const DEFAULT_SETTINGS = { theme: 'light', collapsed: [], steps: 5, plan: null, planHours: 3, seeded: false, view: 'tree', signals: null, dirSig: null };
 
 /** A short signature of the goal list (ids and titles), used to tell when "My data" directions are out of date. */
 function goalsSig(goals) {
@@ -31,6 +32,7 @@ function applyTheme(theme) {
 }
 
 export default function Home() {
+  const view=useDestination();
   const [session, setSession] = useState(undefined); // undefined = still checking
 
   useEffect(() => {
@@ -41,7 +43,7 @@ export default function Home() {
 
   if (session === undefined) return <div className="login"><span className="spin" /></div>;
   if (!session) return <Login />;
-  return <GoalApp key={session.user.id} session={session} />;
+  return <GoalApp key={session.user.id} session={session} view={view} />;
 }
 
 /* ---------------- Sign in (email magic link) ---------------- */
@@ -58,37 +60,42 @@ function Login() {
   }
 
   return (
-    <div className="login">
-      <div className="card">
-        <div className="row"><div className="mark">i</div><b className="brand">InsightGenius AI</b></div>
-        <h1>Map your goals. Let AI chart the path.</h1>
-        <p className="muted" style={{ margin: '0 0 22px' }}>Build a visual tree of your goals, let AI break them into steps, and get a plan for your day.</p>
+    <main className="login">
+      <div className="signin">
+        <div className="welcome"><Landscape/><Brand/>
+          <h1>One step<br/>at a time.</h1>
+          <p>Bring your goals and photos together. Find a next step you can take today.</p>
+        </div>
+        <section>
+          <h2>{state==='sent'?'Check your email':'Welcome'}</h2>
+          {state!=='sent' && <p className="muted">Sign in or create an account with your email.</p>}
         {state === 'sent' ? (
-          <div className="note teal">Check <b>{email}</b> for a sign-in link. You can close this tab.</div>
+          <div role="status"><p>Open the link sent to <b>{email}</b> to sign in.</p><button className="linkbtn" onClick={()=>setState('idle')}>Use a different email</button></div>
         ) : (
           <form onSubmit={submit}>
             <div className="field">
               <label className="f" htmlFor="email">Email</label>
-              <input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+              <input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
             </div>
             <button className="btn primary full" disabled={state === 'sending'}>
-              {state === 'sending' ? <span className="spin" /> : 'Email me a sign-in link'}
+              {state === 'sending' ? <><span className="spin"/> Sending…</> : <>Email me a sign-in link <Icon name="arrow" size={17}/></>}
             </button>
             {state === 'error' && <div className="note err" style={{ marginTop: 12 }}>{msg}</div>}
           </form>
         )}
+        </section>
       </div>
-    </div>
+    </main>
   );
 }
 
 /* ---------------- The goal tree app ---------------- */
-function GoalApp({ session }) {
+function GoalApp({ session, view }) {
   const user = session.user;
   const localKey = `ig-goal-tree:${user.id}`;
 
   const [goals, setGoals] = useState([]);
-  const [settings, setSettings] = useState(() => ({ ...DEFAULT_SETTINGS, theme: readLocal(THEME_KEY) || 'dark' }));
+  const [settings, setSettings] = useState(() => ({ ...DEFAULT_SETTINGS, theme: readLocal(THEME_KEY) || 'light' }));
   const [loaded, setLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
   const [saveState, setSaveState] = useState('saved'); // saved | saving | local
@@ -102,7 +109,7 @@ function GoalApp({ session }) {
   const [run, setRun] = useState(null); // { goalId, running, log, error }
   const [confirm, setConfirm] = useState(null);
   const [sources, setSources] = useState([]);
-  const [pendantOpen, setPendantOpen] = useState(false);
+
   const [dataOpen, setDataOpen] = useState(false);
   const [dataBusy, setDataBusy] = useState({ dir: false, impact: false });
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -195,33 +202,15 @@ function GoalApp({ session }) {
       }
       const rows = deepCopy(g.data) || [];
       const saved = deepCopy(p.data?.settings) || {};
-      const merged = { ...DEFAULT_SETTINGS, theme: readLocal(THEME_KEY) || 'dark', ...saved };
+      const merged = { ...DEFAULT_SETTINGS, theme: readLocal(THEME_KEY) || 'light', ...saved };
       setSettings(merged);
       settingsRef.current = merged;
       setGoals(rows);
       setLoaded(true);
-      if (!rows.length && !merged.seeded) seedStarter();
+
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user.id]);
-
-  function seedStarter() {
-    const root = { id: crypto.randomUUID(), parent_id: null, title: 'Move into a product management role', category: 'long', progress: 10, notes: '' };
-    const kids = [
-      ['Learn product management fundamentals', 40],
-      ['Build a portfolio of product work', 0],
-      ['Network with product managers and apply', 0],
-    ].map(([title, progress]) => ({ id: crypto.randomUUID(), parent_id: root.id, title, category: 'short', progress, notes: '' }));
-    const now = new Date().toISOString();
-    setGoals([root, ...kids].map((r) => ({ ...r, resources: null, result: null, created_at: now })));
-    updateSettings({ seeded: true });
-    enqueue(async () => {
-      const a = await supabase.from('goals').insert(root);
-      if (a.error) throw a.error;
-      const b = await supabase.from('goals').insert(kids);
-      if (b.error) throw b.error;
-    });
-  }
 
   /* ----- state helpers ----- */
   const updateSettings = useCallback((patch) => {
@@ -298,7 +287,9 @@ function GoalApp({ session }) {
     treeRef.current?.querySelector(`[data-node="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
   }, 60);
 
-  const expand = (ids) => updateSettings((s) => ({ collapsed: s.collapsed.filter((c) => !ids.includes(c)) }));
+  const expand = (ids) => {
+    if(settingsRef.current.collapsed.some(c=>ids.includes(c))) updateSettings(s=>({collapsed:s.collapsed.filter(c=>!ids.includes(c))}));
+  };
 
   const ancestorsOf = (id) => {
     const byId = Object.fromEntries(goalsRef.current.map((g) => [g.id, g]));
@@ -472,9 +463,11 @@ function GoalApp({ session }) {
   }
 
   function reveal(id) {
+    location.hash='goals';
     expand(ancestorsOf(id));
     setSelectedId(id);
-    scrollToNode(id);
+    if(view==='goals')scrollToNode(id);
+    else setTimeout(()=>document.querySelector('.goal-edit')?.scrollIntoView({block:'start'}),80);
   }
 
   function toggle(id) {
@@ -501,44 +494,42 @@ function GoalApp({ session }) {
   const isGalaxy = settings.view === 'galaxy';
   const statusText = saveState === 'saving' ? 'Saving…' : saveState === 'local' ? 'Saved in this browser' : 'Saved to your account';
 
+  const companion=useCompanion({active:loaded,view,flush,
+    syncGoals:rows=>{
+      if(saveState!=='saved'||pending.current.goals.size||pending.current.settings)return;
+      const current=new Map(goalsRef.current.map(g=>[g.id,g]));
+      setGoals(rows.map(g=>({...(current.get(g.id) || {
+        category:g.parent_id?'short':'long',resources:null,result:null
+      }),...g})));
+    }
+  });
+
   return (
     <>
-      <header className="topbar">
-        <div className="mark">i</div><div className="brand">InsightGenius AI</div>
-        <span className="save">{loaded ? statusText : ''}</span>
-        <div className="spacer" />
-        <button className="btn sm dark-ghost" onClick={() => updateSettings({ theme: settings.theme === 'light' ? 'dark' : 'light' })}>
-          {settings.theme === 'light' ? '☾ Night mode' : '☀ Day mode'}
-        </button>
-        <button className="btn sm dark-ghost" onClick={async () => { await flush(); supabase.auth.signOut(); }} title={user.email}>Sign out</button>
-      </header>
-
-      <div className="wrap">
-        <div className="toolbar">
-          {!isGalaxy && <button className="btn sm" onClick={collapseAll}>Collapse all</button>}
-          <button className="btn sm teal" onClick={() => setPlanOpen(true)}>Plan my day</button>
-          <button className="btn sm" onClick={() => updateSettings({ view: isGalaxy ? 'tree' : 'galaxy' })}>{isGalaxy ? 'Tree view' : '3D view'}</button>
-          <button className="btn sm" onClick={() => setDataOpen((o) => !o)}>My data</button>
-          <button className="btn sm" aria-expanded={pendantOpen} disabled={!loaded}
-            onClick={() => setPendantOpen((open) => !open)}>AI Pendant</button>
+      <Navigation view={view} email={user.email} status={loaded?statusText:'Loading…'} theme={settings.theme}
+        pending={companion.state?.events.filter(e=>e.status==='pending').length || 0}
+        onTheme={()=>updateSettings({theme:settings.theme==='light'?'dark':'light'})}
+        onSignOut={async()=>{await flush();await supabase.auth.signOut()}}/>
+      <main className={'wrap '+(view==='goals'?'':'narrow')}>
+        {error && <div className="note err" role="alert">{error} <button className="btn ghost sm" onClick={()=>setError('')}>Dismiss</button></div>}
+        {view!=='today' && companion.error && <div className="note err" role="alert">{companion.error} <button className="btn ghost sm" onClick={companion.clearError}>Dismiss</button></div>}
+        {!loaded ? <div className="empty"><span className="spin" /></div> : <>
+        {view==='today' && <Today goals={goals} plan={settings.plan} {...companion} onReveal={reveal}
+          onPlan={()=>{setPlanOpen(true);location.hash='goals'}}/>}
+        {['photos','history','link'].includes(view) && <PendantPanel key={view} view={view} onReveal={reveal} flush={flush} {...companion}/>}
+        {view==='goals' && <>
+        <div className="page-heading">
+          <h1>Goals</h1>
+          <span className="muted small">{statusText}</span>
         </div>
-
-        {error && (
-          <div className="note err" role="alert" style={{ marginBottom: 14 }}>
-            {error} <button className="btn ghost sm" onClick={() => setError('')}>Dismiss</button>
-          </div>
-        )}
-
-        {pendantOpen && loaded && (
-          <PendantPanel selected={selected} onClose={() => setPendantOpen(false)} onReveal={reveal} flush={flush}
-            syncGoals={(rows) => {
-              if (saveState !== 'saved' || pending.current.goals.size) return;
-              const current = new Set(goalsRef.current.map((g) => g.id));
-              mergeGoals(rows.map((g) => current.has(g.id) ? g : {
-                ...g, category: g.parent_id ? 'short' : 'long', resources: null, result: null,
-              }));
-            }} />
-        )}
+        <div className="toolbar">
+          <button className="btn primary" onClick={()=>{setSelectedId(null);setTimeout(()=>document.querySelector('.panels')?.scrollIntoView({block:'nearest'}),50)}}>Add a goal</button>
+          <button className="btn" onClick={()=>setPlanOpen(o=>!o)}>Plan my day</button>
+          <button className="btn" onClick={()=>setDataOpen(o=>!o)}>My data</button>
+          <span className="spacer"/>
+          {!isGalaxy && <button className="btn sm ghost" onClick={collapseAll}>Collapse all</button>}
+          <button className="btn sm" onClick={()=>updateSettings({view:isGalaxy?'tree':'galaxy'})}>{isGalaxy?'Tree view':'3D view'}</button>
+        </div>
 
         {planOpen && (
           <PlanCard plan={settings.plan} hours={settings.planHours} goals={goals} busy={planBusy}
@@ -552,7 +543,7 @@ function GoalApp({ session }) {
             onClose={() => setDataOpen(false)} onError={setError} />
         )}
 
-        {isGalaxy && loaded ? (
+        {goals.length>0 && (isGalaxy ? (
           <div className="tree galaxy-pane">
             <Galaxy ref={galaxyRef} goals={goals} selectedId={selectedId} busyIds={busyBreak} agentId={run?.running ? run.goalId : null}
               signals={signalMap} onSelect={setSelectedId} reducedMotion={reducedMotion} />
@@ -565,16 +556,21 @@ function GoalApp({ session }) {
                 onDelete={(g) => setConfirm(g)} onDo={openAgent} onBreak={breakDown} />
             ) : <div className="empty"><span className="spin" /></div>}
           </div>
-        )}
+        ) )}
 
         <div className="panels">
           {selected ? (
             <>
+              <div className="goal-edit">
+              <button className="btn full" disabled={!!companion.work} onClick={()=>companion.refresh('focus',{id:companion.state?.focus_id===selected.id?null:selected.id})}>
+                <Icon name="goals" size={17}/>{companion.state?.focus_id===selected.id?'Clear focus':'Make this my focus'}
+              </button>
               <EditPanel key={selected.id} goal={selected} parent={parent} childCount={(children[selected.id] || []).length}
                 steps={settings.steps} busy={busyBreak.has(selected.id)} remaining={remaining} dataItem={dataItem}
                 onSetSteps={(n) => updateSettings({ steps: n })} onUpdate={(patch) => updateGoal(selected.id, patch)}
                 onBreak={() => breakDown(selected)} onAddStep={(t) => addGoal(t, 'short', selected.id)}
                 onDelete={() => setConfirm(selected)} onClose={() => setSelectedId(null)} />
+              </div>
               <ResourcesPanel goal={selected} busy={busyRes.has(selected.id)} onFind={() => findResources(selected)} />
               <AgentPanel key={'a' + selected.id} goal={selected} run={run} onRun={(text) => runAgent(selected, text)}
                 onStop={() => agentAbort.current?.abort()} onAction={(id, status) => setActionStatus(selected, id, status)} />
@@ -584,7 +580,9 @@ function GoalApp({ session }) {
           )}
         </div>
 
-      </div>
+        </>}
+        </>}
+      </main>
 
       <Confetti ref={confettiRef} />
       {confirm && <ConfirmDialog goal={confirm} count={countDesc(confirm.id)} onCancel={() => setConfirm(null)} onConfirm={() => deleteGoal(confirm)} />}
